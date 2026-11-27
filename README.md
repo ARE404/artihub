@@ -1,3 +1,11 @@
+# Artihub
+
+在独立的浏览器工作台中评审 AI 复刻的页面。先用参考截图核对可操作的基线，再对照候选方案、记录批注，最后导出包含原型源码、验收场景和定稿记录的交付包。
+
+运行 `npm run artihub`，打开终端给出的本地地址。工作台自带一个可试用的示例。点击「新项目」，填写需求、添加参考图，下载任务说明交给编码助手。每次导入一个自包含 HTML 文件作为完整流程版本，可包含多个页面、模拟数据和异常状态。确认基线后导入方案，可随时切换版本评审。数据保存在当前浏览器，使用「导出项目」备份或交付，「恢复项目」在其他浏览器继续工作。
+
+以下为上游 Artideck 的安装和使用说明。
+
 <p align="center">
   <img src="assets/logo/artideck-wordmark-light.svg#gh-light-mode-only" width="240" alt="Artideck">
   <img src="assets/logo/artideck-wordmark-dark.svg#gh-dark-mode-only" width="240" alt="Artideck">
