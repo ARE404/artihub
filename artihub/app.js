@@ -1,4 +1,21 @@
+import { bindFrame, exampleFlow, layers, showGraph } from './flow.js'
+
 const byId = id => document.getElementById(id)
+let activeNode
+let activeVersion
+let graphView
+let zoomPercent = 100
+function changeZoom(value) {
+  zoomPercent = Math.max(25, Math.min(200, value))
+  byId('zoom-reset').textContent = `${zoomPercent}%`
+  byId('zoom-out').disabled = !graphView || zoomPercent === 25
+  byId('zoom-in').disabled = !graphView || zoomPercent === 200
+  byId('zoom-reset').disabled = !graphView
+  graphView?.zoom(zoomPercent / 100)
+}
+byId('zoom-out').onclick = () => changeZoom(zoomPercent - 25)
+byId('zoom-in').onclick = () => changeZoom(zoomPercent + 25)
+byId('zoom-reset').onclick = () => changeZoom(100)
 const uid = () => crypto.randomUUID()
 const status = message => { byId('status').textContent = message }
 const empty = () => ({ format: 'artihub/1', name: '未命名项目', goal: '', scenes: [], items: [], events: [] })
@@ -56,6 +73,57 @@ function preview(container, entry) {
     element.srcdoc = entry.content
   }
   host.replaceChildren(element)
+  if (entry.flow) {
+    const flow = entry.flow
+    function open(id) {
+      const node = flow.nodes.find(candidate => candidate.id === id)
+      const outgoing = flow.edges.filter(edge => edge.from === id)
+      const navigate = container === 'review' ? dest => graphView.jump(dest) : open
+      if (node.html?.trim()) {
+        host.replaceChildren(element)
+        bindFrame(element, node, outgoing, navigate)
+      } else {
+        const title = document.createElement('h3')
+        title.textContent = node.title
+        const summary = document.createElement('div')
+        summary.className = 'node-summary'
+        summary.append(title, node.description ?? '')
+        for (const edge of outgoing) {
+          const button = document.createElement('button')
+          button.textContent = edge.label
+          button.onclick = () => navigate(edge.to)
+          summary.append(button)
+        }
+        host.replaceChildren(summary)
+      }
+    }
+    open(container === 'review' && flow.nodes.some(node => node.id === activeNode) ? activeNode : layers(flow)[0][0])
+  }
+}
+function renderGraph() {
+  const current = selected()
+  if (activeVersion !== current?.id) activeNode = undefined
+  activeVersion = current?.id
+  if (!current) {
+    graphView = undefined
+    changeZoom(zoomPercent)
+    byId('graph').textContent = '导入复刻版或添加示例开始查看路径。'
+    byId('flow-position').textContent = ''
+    return
+  }
+  const flow = current.flow ?? {format:'artihub-flow/1', nodes:[{id:'page',title:current.name,html:current.content}], edges:[]}
+  graphView = showGraph(flow, byId('graph'), byId('flow-mode').value, activeNode, id => {
+    activeNode = id
+    byId('flow-position').textContent = `当前 · ${flow.nodes.find(node => node.id === id).title}`
+    preview('review', current)
+  }, zoomPercent / 100)
+  changeZoom(zoomPercent)
+}
+byId('flow-mode').onchange = renderGraph
+byId('flow-example').onclick = () => {
+  const version = item(baseline() ? 'variant' : 'baseline', '消息归档 · 路径示例', '', baseline() ?? '')
+  version.flow = exampleFlow()
+  project.items.push(version); persist(); render(version.id)
 }
 function render(target, source) {
   const versions = project.items.filter(entry => entry.kind !== 'reference')
@@ -63,7 +131,7 @@ function render(target, source) {
   const current = selected()
   options('left', project.items, source ?? current?.parent)
   preview('source', find(byId('left').value))
-  preview('review', current)
+  renderGraph()
   byId('name').value = byId('title').textContent = project.name
   byId('goal').value = project.goal
   byId('scenes').value = project.scenes.join('\n')
@@ -105,6 +173,7 @@ function validate(data) {
     if (entry.kind === 'variant' && kinds.get(entry.parent) !== 'baseline') return false
     if (entry.kind === 'reference' && !/^data:image\/(png|jpeg|webp);base64,/.test(entry.content)) return false
     kinds.set(entry.id, entry.kind)
+    if (entry.flow) layers(entry.flow)
   }
   return data.events.every(entry => entry && ['comment', 'baseline', 'final'].includes(entry.type) && kinds.has(entry.target) && strings([entry.time, entry.text]) && strings(entry.scenes))
 }
@@ -129,7 +198,7 @@ byId('save').onclick = () => {
 byId('task').onclick = () => {
   byId('save').click()
   const instruction = baseline() ? '以已确认的基线 HTML 为起点，制作候选方案，逐条回应批注。' : '根据参考图、页面链接和操作记录复刻现有流程，标出未验证的状态。'
-  download('artihub-agent-task.json', JSON.stringify({ instruction: instruction + ' 在独立目录工作，用模拟数据实现每个页面和交互，输出可离线运行的自包含 HTML 文件，供导回 Artihub。', approvedBaseline: baseline() ?? null, project }, null, 2), 'application/json')
+  download('artihub-agent-task.json', JSON.stringify({ instruction: instruction + ' 列出功能涉及的入口、分支、异常和终点，按 flowExample 的格式输出路径 JSON。页面节点提供可独立运行的 html，流程步骤提供标题和可选的 description。给跳转控件加 data-go="目标节点id"，并在 edges 写出同一条边。重试可展开为新状态。', flowExample: exampleFlow(), approvedBaseline: baseline() ?? null, project }, null, 2), 'application/json')
 }
 byId('export').onclick = () => download('artihub-project.json', JSON.stringify(project), 'application/json')
 byId('new').onclick = () => {
@@ -152,15 +221,22 @@ byId('reference').onclick = () => pick('image/png,image/jpeg,image/webp', async 
   project.items.push(ref); persist(); render(selected()?.id, ref.id); status('参考图已添加')
 })
 for (const kind of ['baseline', 'variant']) {
-  byId(kind).onclick = () => pick('.html,.htm', async file => {
-    const version = item(kind, `${project.items.length + 1} · ${file.name}`, await file.text(), kind === 'variant' ? baseline() : '')
+  byId(kind).onclick = () => pick('.html,.htm,.json', async file => {
+    const content = await file.text()
+    const version = item(kind, `${project.items.length + 1} · ${file.name}`, content, kind === 'variant' ? baseline() : '')
+    if (/\.json$/i.test(file.name)) {
+      version.flow = JSON.parse(content)
+      layers(version.flow)
+      version.content = ''
+    }
     project.items.push(version); persist(); render(version.id, version.parent || byId('left').value); status('已添加新版本')
   })
 }
 byId('comment').onclick = () => {
   const text = byId('note').value.trim()
   if (!text) return status('请填写批注')
-  project.events.push(event('comment', selected().id, text)); persist(); historyView(); byId('note').value = ''; status('批注已保存')
+  const node = selected().flow?.nodes.find(candidate => candidate.id === activeNode)
+  project.events.push(event('comment', selected().id, node ? `${node.title} · ${text}` : text)); persist(); historyView(); byId('note').value = ''; status('批注已保存')
 }
 byId('approve').onclick = () => {
   if (!project.scenes.length || byId('checks').querySelector('input:not(:checked)')) return status('请先设置验收场景，并逐项勾选已核对的行为')

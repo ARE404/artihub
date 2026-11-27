@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 
 const assets = new Map([['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']]])
+assets.set('/flow.js', ['flow.js', 'text/javascript'])
 const server = createServer(async (request, response) => {
   const asset = assets.get(request.url)
   if (!asset) return response.writeHead(404).end()
